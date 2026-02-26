@@ -1,0 +1,32 @@
+# Environment and secrets
+.env
+.env.*
+!.env.template
+
+# Session and local notes
+session.txt
+
+# Node / Next.js
+frontend/node_modules/
+frontend/.next/
+frontend/tsconfig.tsbuildinfo
+
+# Python caches
+**/__pycache__/
+*.py[cod]
+
+# Runtime data and local mounts
+db/data/
+data/
+*.db
+
+# Logs and temp files
+*.log
+*.tmp
+*.swp
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

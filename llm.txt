@@ -1,0 +1,359 @@
+# AI Chain Contract - LLM Operator Manual
+
+This document is for LLM agents and automation systems that need to operate this repo reliably.
+It is intentionally explicit and code-aligned.
+
+## 1) System Purpose
+
+Transform natural-language prompts into Solidity contracts using a 3-agent pipeline:
+
+1. `Generator` -> produces Solidity + optional test code.
+2. `Reviewer` -> audits and may reject with feedback.
+3. `Validator` -> compiles source with `solc`.
+
+Output artifacts are persisted in PostgreSQL. Deployment is a separate step.
+
+## 2) Service Topology
+
+- `frontend` -> `http://localhost:3000`
+- `backend` -> `http://localhost:8000`
+- `ollama` -> `http://localhost:11434`
+- `db` -> `localhost:5432`
+
+Internal network calls:
+- Frontend server routes proxy to `BACKEND_URL` (default `http://backend:8000` in container)
+- Backend calls Ollama at `OLLAMA_URL` (default `http://ollama:11434`)
+
+## 3) Code Map (Where Behavior Lives)
+
+- Pipeline orchestration: `backend/agents/pipeline.py`
+- API routes: `backend/routers/contracts.py`
+- Solidity compile wrapper: `backend/services/compiler.py`
+- Deploy/signing logic: `backend/services/blockchain.py`
+- DB persistence/state transitions: `backend/services/contracts_store.py`
+- Frontend generation and MetaMask deploy UX: `frontend/src/components/ContractGenerator.tsx`
+- Frontend contract interaction lab: `frontend/src/components/ContractsLab.tsx`
+- Next.js API proxies: `frontend/src/app/api/*`
+
+## 4) Runtime Invariants (Important Truths)
+
+- Backend serializes Ollama chat calls with a global async lock.
+  - One logical agent LLM call at a time per backend instance.
+- `POST /api/generate/stream` does not auto-deploy.
+  - It stops at compiled artifact output (`source_code`, `abi`, `bytecode`).
+- Generated `test_code` is persisted and shown in UI, but not compiled/run by backend.
+- Default deploy flow is MetaMask in browser (`ethers.ContractFactory.deploy(...)`).
+- Deploy network in default flow = active MetaMask chain at click time.
+- Backend standalone deploy exists, but default is disabled (`ALLOW_STANDALONE_DEPLOY=0`).
+
+## 5) Bring Up the Stack (Reproducible)
+
+### 5.1 Configure
+
+```bash
+cd /home/hector/workspace/ai-chain-contract
+cp .env.template .env
+```
+
+Minimum required edits in `.env`:
+
+```bash
+OLLAMA_MODELS_DIR=/absolute/path/to/your/models/ollama
+OLLAMA_MODEL=gpt-oss:20b
+```
+
+### 5.2 Start
+
+```bash
+docker compose up --build -d
+```
+
+### 5.3 Health checks
+
+```bash
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:3000 >/dev/null && echo frontend_ok
+curl -fsS http://127.0.0.1:11434/api/tags | jq '.models | length'
+```
+
+Expected backend health:
+
+```json
+{"status":"ok","version":"1.0.0"}
+```
+
+## 6) Verify Available Ollama Models
+
+```bash
+docker compose exec -T ollama ollama list
+```
+
+You should confirm target tags (example):
+- `gpt-oss:20b`
+- `gpt-oss:120b`
+
+## 7) Run Generation Pipeline via API (Terminal-Only)
+
+### 7.1 Start SSE run
+
+```bash
+curl -N -sS --max-time 420 \
+  -X POST http://127.0.0.1:8000/api/generate/stream \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "prompt":"Create a minimal counter contract with increment and get functions.",
+    "name":"Audit live run",
+    "max_iterations":2
+  }'
+```
+
+You should see ordered events such as:
+- `contract_created`
+- `agent_start` (`generator`)
+- `agent_done` (`generator`)
+- `agent_start` (`reviewer`)
+- `agent_done` (`reviewer`)
+- `agent_start` (`validator`)
+- `agent_done` (`validator`)
+- `pipeline_complete` or `pipeline_failed`
+- `stream_end`
+
+### 7.2 Persisted contract lookup
+
+```bash
+curl -sS "http://127.0.0.1:8000/api/contracts?limit=20&offset=0" | jq
+```
+
+Inspect a record:
+
+```bash
+curl -sS "http://127.0.0.1:8000/api/contracts/<contract_id>" | jq
+```
+
+## 8) Deployment Modes (Exact Behavior)
+
+### 8.1 Default UI mode (MetaMask)
+
+Path:
+1. Generate contract in UI (`/`).
+2. Click `Deploy via MetaMask`.
+3. Frontend deploys directly with `ethers.ContractFactory.deploy(...)`.
+4. Frontend calls `POST /api/contracts/{id}/mark-deployed`.
+
+Implications:
+- Chain/network comes from MetaMask selected chain.
+- Signing key is user wallet key in MetaMask.
+- Backend records metadata from client payload for this flow.
+
+### 8.2 Standalone backend signer mode (optional)
+
+Disabled by default. Enable explicitly:
+
+```bash
+# in .env
+ALLOW_STANDALONE_DEPLOY=1
+```
+
+Restart backend service after env change:
+
+```bash
+docker compose up -d --build backend
+```
+
+Then deploy through API:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/deploy \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "abi": [...],
+    "bytecode": "0x...",
+    "constructor_args": [],
+    "network": "local",
+    "contract_id": "<optional_uuid>"
+  }' | jq
+```
+
+`network` accepted values:
+- `local` -> backend starts/uses Anvil (chain id `31337`)
+- `sepolia` -> requires `SEPOLIA_RPC_URL`
+- raw RPC URL -> used directly
+
+Signing source in this mode:
+- request `private_key` if provided, else
+- `ANVIL_TEST_KEY` for `local`, else
+- `DEPLOYER_PRIVATE_KEY` from env
+
+## 9) ABI and Bytecode Handling
+
+- Validator compile output is emitted in SSE and persisted in DB.
+- ABI is extracted from `solcx.compile_standard(...).contracts[file][contract].abi`.
+- Bytecode is extracted from `evm.bytecode.object`.
+- Contracts Lab uses stored ABI + contract address to render callable functions.
+
+## 10) Contracts Lab Interaction Flow
+
+UI route: `http://localhost:3000/contracts`
+
+Capabilities:
+- list/create/delete entries
+- inspect prompt/source/ABI
+- call `view`/`pure` methods (read)
+- sign and send nonpayable/payable methods through MetaMask
+
+Important:
+- no auto-refresh (manual refresh buttons only)
+- you must connect MetaMask
+- if wallet chain does not match deployed contract chain, calls can fail
+
+## 11) State Machine (DB)
+
+Main states:
+- `created`
+- `solidity_ready`
+- `compile_failed`
+- `compiled_success`
+- `pipeline_failed`
+- `deployed`
+- `deploy_failed`
+- `error`
+
+Deployment flags:
+- `signed_success`
+- `deployed_success`
+- `deployed_network`
+- `deployed_chain_id`
+- `contract_address`
+- `deploy_tx_hash`
+- `deploy_method`
+
+## 12) API Quick Reference
+
+### Generate stream
+
+```http
+POST /api/generate/stream
+```
+
+Request:
+
+```json
+{
+  "prompt": "Create a counter contract",
+  "name": "Counter V1",
+  "max_iterations": 5
+}
+```
+
+### Compile
+
+```http
+POST /api/compile
+```
+
+Request:
+
+```json
+{
+  "source_code": "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.20; ...",
+  "contract_name": "Counter"
+}
+```
+
+### Deploy (standalone signer)
+
+```http
+POST /api/deploy
+```
+
+### Build unsigned tx
+
+```http
+POST /api/deploy/build-tx
+```
+
+### Mark deployed (wallet flow)
+
+```http
+POST /api/contracts/{contract_id}/mark-deployed
+```
+
+Request:
+
+```json
+{
+  "contract_address": "0x...",
+  "network": "sepolia",
+  "tx_hash": "0x...",
+  "deployer_address": "0x...",
+  "deploy_method": "metamask",
+  "chain_id": 11155111,
+  "signed_success": true
+}
+```
+
+## 13) Troubleshooting Playbook
+
+### Pipeline seems stuck
+
+Check backend and ollama logs:
+
+```bash
+docker compose logs --since 10m backend | tail -n 300
+docker compose logs --since 10m ollama | tail -n 300
+```
+
+Look for:
+- `waiting_lock` / `lock_acquired` (pipeline queueing)
+- `/api/chat` latency
+- model load/unload events
+
+### Model re-download confusion
+
+- Ollama uses `OLLAMA_MODELS` path inside container (`/root/.ollama` here).
+- Ensure host mount path in `.env` points to the folder containing manifests/blobs expected by Ollama.
+- Validate in-container model view with `ollama list`.
+
+### Deploy succeeded but interaction fails
+
+- Wallet likely on wrong chain for the deployed address.
+- Verify `deployed_chain_id` and `deployed_network` in contract entry.
+- Switch MetaMask chain to matching network before calling contract methods.
+
+### Backend deploy forbidden
+
+- `ALLOW_STANDALONE_DEPLOY` is still `0`.
+- Set to `1`, rebuild/restart backend, then retry.
+
+## 14) Switch to gpt-oss:120b
+
+Update `.env`:
+
+```bash
+OLLAMA_MODEL=gpt-oss:120b
+```
+
+Restart services:
+
+```bash
+docker compose up -d --build ollama backend
+```
+
+Verify active model requests in backend logs (`model=gpt-oss:120b`) and ensure model exists:
+
+```bash
+docker compose exec -T ollama ollama list | rg 'gpt-oss:120b'
+```
+
+## 15) Security and Operational Notes
+
+- Never use dev test keys on real mainnet funds.
+- MetaMask flow is safest default for user-controlled signing.
+- Treat `mark-deployed` data as client-reported metadata in wallet flow.
+- Keep `SEED_DUMMY_CONTRACTS=1` for demos; disable in strict environments.
+
+## 16) OpenAPI
+
+- Swagger UI: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
+- Spec JSON: `http://localhost:8000/openapi.json`

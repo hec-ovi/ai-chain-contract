@@ -1,14 +1,19 @@
-# AI Chain Contract
+<h1 align="center">ai-chain-contract</h1>
 
-LLM-first smart-contract engineering system: generate, review, compile, persist, and deploy Solidity contracts with a deterministic multi-agent pipeline.
+<p align="center">
+  <strong>LLM-first Solidity contract pipeline. Generate, review, compile, persist, and deploy with a deterministic multi-agent loop. SSE-streamed, wallet-first.</strong>
+</p>
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com)
-[![Next.js](https://img.shields.io/badge/Next.js-16-111111?style=flat-square&logo=next.js)](https://nextjs.org)
-[![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react)](https://react.dev)
-[![Ollama ROCm](https://img.shields.io/badge/Ollama-ROCm-ff6b35?style=flat-square)](https://ollama.com)
-[![Solidity](https://img.shields.io/badge/Solidity-0.8.24-363636?style=flat-square&logo=solidity)](https://soliditylang.org)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?style=flat-square&logo=postgresql)](https://www.postgresql.org)
-[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker)](https://docs.docker.com/compose/)
+<p align="center">
+  <img src="https://img.shields.io/badge/Status-Working-brightgreen" alt="Status" />
+  <img src="https://img.shields.io/badge/Solidity-0.8.24-363636?logo=solidity" alt="Solidity" />
+  <img src="https://img.shields.io/badge/Ollama-ROCm-ff6b35" alt="Ollama ROCm" />
+  <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/Next.js-16-000?logo=nextdotjs&logoColor=white" alt="Next.js" />
+  <img src="https://img.shields.io/badge/License-MIT-blue" alt="License" />
+</p>
+
+---
 
 ## Tech Stack
 
@@ -197,3 +202,9 @@ ai-chain-contract/
             ├── ContractsLab.tsx
             └── PipelineStatus.tsx
 ```
+
+---
+
+## License
+
+[MIT](LICENSE) for original code in this repository (FastAPI backend, Next.js frontend, Compose configs). Third-party tools invoked at runtime (the Solidity compiler `solc`, Foundry/anvil, Ollama, PostgreSQL) retain their own upstream licenses; this repository does not redistribute their source.
